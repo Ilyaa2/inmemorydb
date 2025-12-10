@@ -3,50 +3,41 @@ package compute
 import (
 	"fmt"
 	"go.uber.org/zap"
+	"inmemorydb/internal/deps"
 	"inmemorydb/internal/entity"
 	"inmemorydb/internal/pipeline"
-	"regexp"
 	"strings"
 )
 
-type IParser interface {
-	Parse(s string) (entity.CommandWithArguments, error)
-	pipeline.Pipeline
-}
-
-type Parser struct {
+type CommandParser struct {
 	next   pipeline.Pipeline
 	logger *zap.Logger
 }
 
-func NewParser(logger *zap.Logger) IParser {
-	return &Parser{logger: logger}
+func NewParser(logger *zap.Logger) deps.Parser {
+	return &CommandParser{logger: logger}
 }
 
-var (
-	setRegex = regexp.MustCompile(`^SET\s+(\S+)\s+(\S+)$`)
-	getRegex = regexp.MustCompile(`^GET\s+(\S+)$`)
-	delRegex = regexp.MustCompile(`^DEL\s+(\S+)$`)
-)
-
-func (p *Parser) Parse(s string) (entity.CommandWithArguments, error) {
+func (p *CommandParser) Parse(s string) (entity.CommandWithArguments, error) {
 	p.logger.Info("Start parsing query", zap.String("query", s))
 	s = strings.TrimSpace(s)
-	if len(s) < 3 {
+	parts := strings.Fields(s)
+	if len(parts) == 0 {
 		err := fmt.Errorf("incorrect lenght of command")
 		p.logger.Error("Failed to parse query", zap.Error(err))
 		return entity.CommandWithArguments{}, err
 	}
 
+	command := parts[0]
 	var result entity.CommandWithArguments
 	var isCorrectCommand bool
-	switch s[:3] {
+	switch command {
 	case "DEL":
-		result, isCorrectCommand = parseDelCommand(s)
+		result, isCorrectCommand = parseDelCommand(parts)
 	case "SET":
-		result, isCorrectCommand = parseSetCommand(s)
+		result, isCorrectCommand = parseSetCommand(parts)
 	case "GET":
-		result, isCorrectCommand = parseGetCommand(s)
+		result, isCorrectCommand = parseGetCommand(parts)
 	default:
 		err := fmt.Errorf("incorrect command, there's got to be: SET, DEL, GET")
 		p.logger.Error("Failed to parse query", zap.Error(err))
@@ -61,7 +52,7 @@ func (p *Parser) Parse(s string) (entity.CommandWithArguments, error) {
 	return result, nil
 }
 
-func (p *Parser) PipelineAction(dataContext *entity.Context) error {
+func (p *CommandParser) PipelineAction(dataContext *entity.Context) error {
 	result, err := p.Parse(dataContext.Input)
 	if err != nil {
 		p.logger.Error("Failed to parse query", zap.Error(err))
@@ -71,40 +62,37 @@ func (p *Parser) PipelineAction(dataContext *entity.Context) error {
 	return pipeline.SafePipelineAction(p.next, dataContext)
 }
 
-func (p *Parser) SetNext(pip pipeline.Pipeline) {
+func (p *CommandParser) SetNext(pip pipeline.Pipeline) {
 	p.next = pip
 }
 
-func parseSetCommand(cmd string) (entity.CommandWithArguments, bool) {
-	matches := setRegex.FindStringSubmatch(cmd)
-	if matches == nil {
+func parseSetCommand(parts []string) (entity.CommandWithArguments, bool) {
+	if len(parts) != 3 || parts[0] != "SET" {
 		return entity.CommandWithArguments{}, false
 	}
 	return entity.CommandWithArguments{
 		Type:      entity.SetCommandType,
-		Argument1: &matches[1],
-		Argument2: &matches[2],
+		Argument1: &parts[1],
+		Argument2: &parts[2],
 	}, true
 }
 
-func parseGetCommand(cmd string) (entity.CommandWithArguments, bool) {
-	matches := getRegex.FindStringSubmatch(cmd)
-	if matches == nil {
+func parseGetCommand(parts []string) (entity.CommandWithArguments, bool) {
+	if len(parts) != 2 || parts[0] != "GET" {
 		return entity.CommandWithArguments{}, false
 	}
 	return entity.CommandWithArguments{
 		Type:      entity.GetCommandType,
-		Argument1: &matches[1],
+		Argument1: &parts[1],
 	}, true
 }
 
-func parseDelCommand(cmd string) (entity.CommandWithArguments, bool) {
-	matches := delRegex.FindStringSubmatch(cmd)
-	if matches == nil {
+func parseDelCommand(parts []string) (entity.CommandWithArguments, bool) {
+	if len(parts) != 2 || parts[0] != "DEL" {
 		return entity.CommandWithArguments{}, false
 	}
 	return entity.CommandWithArguments{
 		Type:      entity.DelCommandType,
-		Argument1: &matches[1],
+		Argument1: &parts[1],
 	}, true
 }
